@@ -1109,6 +1109,15 @@ body.dark-mode .sty-row{background:#111F30;}
 tr.upa-done td{background:color-mix(in srgb,var(--sage2) 7%,transparent);}
 body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
 @media print{.upa-btn{display:none!important;}}
+
+.lastinv{display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:space-between;padding:14px 18px;margin-bottom:18px;border-radius:16px;border:1.5px solid color-mix(in srgb,var(--teal) 35%,transparent);background:color-mix(in srgb,var(--teal) 8%,var(--white));font-family:'Tajawal',sans-serif;color:var(--text1);animation:fadeIn .2s ease;}
+.lastinv .li-txt{flex:1;min-width:240px;font-size:14px;font-weight:700;}
+.lastinv .li-sub{font-size:12.5px;font-weight:500;color:var(--text3);margin-top:3px;}
+.lastinv .li-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
+.lastinv .li-today{background:var(--gold);color:var(--navy);border-radius:999px;padding:1px 9px;font-size:11px;font-weight:800;margin-inline-start:6px;}
+.lastinv .li-notes{flex-basis:100%;font-size:12.5px;color:var(--crimson);font-weight:700;}
+body.dark-mode .lastinv{background:#0D1B2A;border-color:#1E3248;}
+@media print{.lastinv{display:none!important;}}
 </style>
 <base target="_blank">
 </head>
@@ -1221,6 +1230,8 @@ body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
         <div id="decisionAlert" style="display:none;margin-top:12px;"></div>
       </div>
     </div>
+
+    <div id="lastInvBanner" class="lastinv" style="display:none;"></div>
 
     <div class="card">
       <div class="card-header sage"><div class="ch-icon"><svg class="ic"><use href="#i-pill"/></svg></div><div class="ch-title">إضافة صنف</div></div>
@@ -2643,6 +2654,7 @@ function showPage(n){
   if(n==='inventory')renderInventory();
   if(n==='backup')updateBackupStats();
   if(n==='patients')renderPatientsDB();
+  if(n==='entry')refreshLastInvoiceData();
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -2664,6 +2676,7 @@ function onPatientNameInput(){
   const v=document.getElementById('patientName').value.trim();
   const idVal=document.getElementById('patientId').value.trim();
   const dd=document.getElementById('nameDropdown');
+  updateLastInvoicePanel();
   if(idVal && v.length>=2){
     const patWithId=S.patients.find(p=>p.id===idVal);
     if(patWithId && patWithId.name!==v){
@@ -2713,6 +2726,7 @@ function onPatientIdInput(){
     document.getElementById('patientName').value=patWithId.name;
     document.getElementById('nameDropdown').classList.remove('open');
     clearPatientFieldErrors();
+    updateLastInvoicePanel();
     return;
   }
 
@@ -2764,7 +2778,7 @@ function clearPatientFieldErrors(){
   const errEl=document.getElementById('patientMismatchError');
   if(errEl)errEl.style.display='none';
 }
-function handleIdEnter(e){if(e.key==='Enter'){onPatientIdInput();tryAutofillDecision();focusAfterPatient();}}
+function handleIdEnter(e){if(e.key==='Enter'){onPatientIdInput();updateLastInvoicePanel();tryAutofillDecision();focusAfterPatient();}}
 function onPatientKeydown(e){
   const dd=document.getElementById('nameDropdown');const items=dd.querySelectorAll('.autocomplete-item');if(!items.length)return;
   if(e.key==='ArrowDown'){pIdx=Math.min(pIdx+1,items.length-1);hlAc(items,pIdx);e.preventDefault();}
@@ -2777,6 +2791,7 @@ function selPat(name,id){
   document.getElementById('patientId').value=dc(id);
   document.getElementById('nameDropdown').classList.remove('open');
   clearPatientFieldErrors();
+  updateLastInvoicePanel();
   tryAutofillDecision(true); // اختيار المريض من القائمة = نعبّي قراره الأخير حتى لو فيه قيم قديمة
   updateDecisionAlert();
   focusAfterPatient();
@@ -2919,9 +2934,89 @@ function addItem(){
 }
 
 function renderCurrentItems(){
+  renderLastInvBanner();
   const tb=document.getElementById('currentItemsBody');
   if(!S.currentItems.length){tb.innerHTML=`<tr><td colspan="4"><div class="empty-state"><div class="empty-state-icon">💊</div><div style="font-size:14px;">لم يتم إضافة أصناف بعد</div></div></td></tr>`;return;}
   tb.innerHTML=S.currentItems.map((it,i)=>`<tr><td>${i+1}</td><td>${it.itemName}</td><td class="qty">${it.qty}</td><td class="act"><button class="btn btn-sm btn-warn" onclick="editCurrItem(${i})" title="تعديل الكمية">✏</button><button class="btn btn-sm btn-danger" onclick="removeCurrItem(${i})" title="حذف">✕</button></td></tr>`).join('');
+}
+
+
+// ═══════════════════════════════════════════════════════════════
+// ══ آخر فاتورة للمريض (تتحمّل تلقائي وتتعدّل) ════════════════
+// ═══════════════════════════════════════════════════════════════
+let _liKey='',_liSig='',_liData=null,_liNotes=[];
+function _liEsc(t){return String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function _liSigOf(items){return JSON.stringify((items||[]).map(i=>[i.itemName,i.qty]));}
+// آخر فاتورة صرفها المريض (من اليوميات + الأرشيف): أحدث يوم، وآخر صف فيه
+function findLastInvoice(pat){
+  if(!pat)return null;
+  const days=new Set([...Object.keys(S.daily||{}),...Object.keys(S.archive||{})]);
+  const sorted=[...days].sort().reverse();
+  for(const d of sorted){
+    const rows=[...((S.archive||{})[d]||[]),...((S.daily||{})[d]||[])];
+    for(let i=rows.length-1;i>=0;i--){
+      const r=rows[i];
+      const same=pat.id?(r.patientId===pat.id||(!r.patientId&&r.patientName===pat.name)):(r.patientName===pat.name);
+      if(!same)continue;
+      const items=Object.entries(r.items||{}).filter(([n,q])=>q>0);
+      if(items.length)return {date:d,items:items};
+    }
+  }
+  return null;
+}
+function updateLastInvoicePanel(){
+  const pat=resolveCurrentPatient();
+  const key=pat?(pat.id?('id:'+pat.id):('name:'+pat.name)):'';
+  if(key===_liKey)return;
+  // المريض اتغير: لو الأصناف لسه زي ما اتحمّلت من فاتورة المريض اللي فات — امسحها (متتصرفش لمريض غلط)
+  if(_liSig&&_liSigOf(S.currentItems)===_liSig){S.currentItems=[];renderCurrentItems();}
+  _liKey=key;_liSig='';_liNotes=[];_liData=pat?findLastInvoice(pat):null;
+  if(_liData&&!S.currentItems.length)loadLastInvoice(true);
+  else renderLastInvBanner();
+}
+function loadLastInvoice(auto){
+  if(!_liData)return;
+  if(!auto&&S.currentItems.length&&!confirm('الأصناف الحالية هتتستبدل بأصناف آخر فاتورة. تكمل؟'))return;
+  const list=[];_liNotes=[];
+  _liData.items.forEach(([name,qty])=>{
+    const it=S.items.find(i=>i.name===name);
+    if(!it){_liNotes.push('"'+name+'" مش موجود في قائمة الأصناف');return;}
+    if((it.stock||0)<=0){_liNotes.push('"'+name+'" رصيده خلص');return;}
+    if((it.stock||0)<qty)_liNotes.push('رصيد "'+name+'" ('+it.stock+') أقل من الكمية ('+qty+')');
+    list.push({itemName:name,qty:qty});
+  });
+  S.currentItems=list;_liSig=_liSigOf(list);
+  renderCurrentItems();
+  if(!auto){const b=document.getElementById('itemSearch');if(b)b.focus();}
+}
+function refreshLastInvoiceData(){
+  // لو اتعدّلت اليومية وإنت بعيد عن صفحة الإدخال: حدّث بيانات "آخر فاتورة" (الأصناف اللي في الجدول شغلك — مش بتتغير)
+  const pat=resolveCurrentPatient();
+  _liData=pat?findLastInvoice(pat):null;
+  renderLastInvBanner();
+}
+function dismissLastInvoice(){
+  S.currentItems=[];_liSig='';_liNotes=[];
+  renderCurrentItems();
+  const b=document.getElementById('itemSearch');if(b)b.focus();
+}
+function resetLastInvoice(){_liKey='';_liSig='';_liData=null;_liNotes=[];renderLastInvBanner();}
+function renderLastInvBanner(){
+  const el=document.getElementById('lastInvBanner');if(!el)return;
+  if(!_liData){el.style.display='none';el.innerHTML='';return;}
+  const loaded=!!_liSig&&S.currentItems.length>0;
+  const today=_liData.date===S.date;
+  const head='📋 آخر فاتورة للمريض — <b>'+fmtDate(_liData.date)+'</b>'+(today?' <span class="li-today">اتصرفت النهارده</span>':'')+' · '+_liData.items.length+' صنف';
+  let body='';
+  if(loaded){
+    body='<div class="li-txt">'+head+'<div class="li-sub">اتحمّلت في الجدول تحت — عدّل الكميات أو ضيف أصناف، أو احذفها وادخل بالطريقة القديمة.</div></div>'
+      +'<button class="btn btn-sm btn-danger" onclick="dismissLastInvoice()">🗑 احذفها وادخل من الأول</button>';
+  }else{
+    body='<div class="li-txt">'+head+'<div class="li-chips">'+_liData.items.map(([n,q])=>'<span class="qty-badge">'+_liEsc(n)+' × '+q+'</span>').join('')+'</div></div>'
+      +'<button class="btn btn-sm btn-sage" onclick="loadLastInvoice(false)">↻ تحميل الفاتورة</button>';
+  }
+  if(_liNotes.length)body+='<div class="li-notes">⚠️ '+_liNotes.map(_liEsc).join(' — ')+'</div>';
+  el.innerHTML=body;el.style.display='flex';
 }
 
 function editCurrItem(i){
@@ -2948,7 +3043,7 @@ function clearPatientEntry(){
   updateDecisionAlert();
   document.getElementById('itemSearch').value='';
   document.getElementById('itemQty').value='';
-  selItem='';S.currentItems=[];renderCurrentItems();
+  selItem='';S.currentItems=[];resetLastInvoice();renderCurrentItems();
   document.getElementById('nameDropdown').classList.remove('open');
   document.getElementById('patientName').focus();
   toast(`تم حذف "${found.name}" من السيستم نهائياً`,'success');
@@ -3032,7 +3127,7 @@ function transferToDaily(){
   document.getElementById('itemSearch').value='';
   document.getElementById('itemQty').value='';
   selItem='';
-  S.currentItems=[];renderCurrentItems();updateStats();
+  S.currentItems=[];resetLastInvoice();renderCurrentItems();updateStats();
   document.getElementById('patientName').focus();
   toast(`✓ تم ترحيل "${name}" إلى يومية ${date}`,'success');
   if(decWarnings.length){
