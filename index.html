@@ -1109,6 +1109,10 @@ body.dark-mode .sty-row{background:#111F30;}
 tr.upa-done td{background:color-mix(in srgb,var(--sage2) 7%,transparent);}
 body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
 @media print{.upa-btn{display:none!important;}}
+
+.db-pager{display:flex;align-items:center;justify-content:center;gap:14px;padding:14px;flex-wrap:wrap;}
+.db-pager-info{font-size:13px;font-weight:700;color:var(--text2);}
+.db-pager .btn[disabled]{opacity:.4;pointer-events:none;}
 </style>
 <base target="_blank">
 </head>
@@ -1470,7 +1474,7 @@ body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
     <div class="page-header">
       <div><div class="page-title">قاعدة بيانات المرضى</div><div class="page-subtitle">جميع المرضى المسجلين — بحث وتعديل وحذف</div></div>
       <div class="header-actions">
-        <div class="search-bar" style="max-width:280px;"><svg class="search-icon" width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input id="patientDBSearch" placeholder="بحث بالاسم أو الرقم القومي..." oninput="renderPatientsDB()"></div>
+        <div class="search-bar" style="max-width:280px;"><svg class="search-icon" width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg><input id="patientDBSearch" placeholder="بحث بالاسم أو الرقم القومي..." oninput="onPatientDBSearch()"></div>
         <button class="btn btn-primary" onclick="openAddPatientDBModal()"><svg class="ic sm"><use href="#i-plus"/></svg> إضافة مريض</button>
         <button class="btn btn-navy" onclick="exportPatientsBackup()"><svg class="ic sm"><use href="#i-save"/></svg> نسخة احتياطية للمرضى</button>
         <button class="btn btn-navy" onclick="document.getElementById('patientsRestoreFile').click()"><svg class="ic sm"><use href="#i-inbox"/></svg> استرجاع بيانات المرضى</button>
@@ -6875,11 +6879,34 @@ function decCellHtml(p,field){
   if(!l.length)return '<span style="color:var(--text3)">—</span>';
   return l.map(d=>'<div>'+((field==='no'?escHtml(d.no):escHtml(d.date))||'<span style="color:var(--text3)">—</span>')+'</div>').join('');
 }
+let patientDBPage=0;
+const PATDB_PAGE_SIZE=50;
+let _patDbTimer=null;
+function onPatientDBSearch(){clearTimeout(_patDbTimer);_patDbTimer=setTimeout(function(){patientDBPage=0;renderPatientsDB();},250);}
+function patientDBGoPage(n){patientDBPage=n;renderPatientsDB();const el=document.getElementById('patientDBBody');if(el)el.closest('.card')?.scrollIntoView({block:'start'});}
+// فهرس واحد (مرور واحد على كل الصفوف) بدل البحث في كل الأيام لكل مريض
+function buildPatientDaysIndex(){
+  const byId=new Map(),byName=new Map();
+  const add=(m,k,d)=>{if(!k)return;let st=m.get(k);if(!st){st=new Set();m.set(k,st);}st.add(d);};
+  const days=new Set([...Object.keys(S.daily||{}),...Object.keys(S.archive||{})]);
+  days.forEach(function(d){
+    const arr=(S.archive&&S.archive[d])||(S.daily&&S.daily[d])||[];
+    for(let k=0;k<arr.length;k++){const r=arr[k];add(byId,r.patientId,d);add(byName,r.patientName,d);}
+  });
+  return {byId,byName};
+}
+function countPatientDays(p,idx){
+  const out=new Set();
+  if(p.id){const a=idx.byId.get(p.id);if(a)a.forEach(d=>out.add(d));}
+  const b=idx.byName.get(p.name);if(b)b.forEach(d=>out.add(d));
+  if(Array.isArray(p.oldNames))p.oldNames.forEach(function(n){const c=idx.byName.get(n);if(c)c.forEach(d=>out.add(d));});
+  return out.size;
+}
 function renderPatientsDB(){
   const q=(document.getElementById('patientDBSearch')?.value||'').trim();
   const filtered=q
     ?S.patients.filter(p=>p.name.includes(q)||(p.id&&p.id.includes(q)))
-    :[...S.patients];
+    :S.patients;
 
   const withId=S.patients.filter(p=>p.id).length;
   document.getElementById('db-stat-total').textContent=S.patients.length;
@@ -6887,24 +6914,24 @@ function renderPatientsDB(){
   document.getElementById('db-stat-days').textContent=Object.keys(S.daily).length;
 
   const tb=document.getElementById('patientDBBody');
+  let pager=document.getElementById('patientDBPager');
+  if(!pager){pager=document.createElement('div');pager.id='patientDBPager';pager.className='db-pager';tb.closest('table').parentElement.appendChild(pager);}
   if(!filtered.length){
     tb.innerHTML=`<tr><td colspan="7"><div class="empty-state"><div class="empty-state-icon">👥</div><div style="font-size:14px;">${q?'لا توجد نتائج':'لا يوجد مرضى مسجلون بعد'}</div></div></td></tr>`;
+    pager.innerHTML='';
     return;
   }
+  const totalPages=Math.max(1,Math.ceil(filtered.length/PATDB_PAGE_SIZE));
+  if(patientDBPage>=totalPages)patientDBPage=totalPages-1;
+  if(patientDBPage<0)patientDBPage=0;
+  const start=patientDBPage*PATDB_PAGE_SIZE;
+  const pageRows=filtered.slice(start,start+PATDB_PAGE_SIZE);
+  const idx=buildPatientDaysIndex();
 
-  // Count days per patient (تشمل الأيام المؤرشفة كمان)
-  const countDays=p=>{
-    let c=0;
-    const allDaysCount={...S.daily,...S.archive};
-    Object.values(allDaysCount).forEach(dayArr=>{
-      if(dayArr.some(r=>rowMatchesPatient(r,p)))c++;
-    });
-    return c;
-  };
-
-  tb.innerHTML=filtered.map((p,i)=>{
-    const realIdx=S.patients.indexOf(p);
-    const days=countDays(p);
+  tb.innerHTML=pageRows.map((p,k)=>{
+    const i=start+k;
+    const realIdx=q?S.patients.indexOf(p):i;
+    const days=countPatientDays(p,idx);
     const hlQ=q?hl(p.name,q):p.name;
     const hlId=q&&p.id?hl(p.id,q):p.id||'<span style="color:var(--text3)">—</span>';
     return `<tr>
@@ -6922,6 +6949,13 @@ function renderPatientsDB(){
       </td>
     </tr>`;
   }).join('');
+
+  if(totalPages>1){
+    const from=start+1,to=Math.min(start+PATDB_PAGE_SIZE,filtered.length);
+    pager.innerHTML=`<button class="btn btn-sm btn-outline" ${patientDBPage===0?'disabled':''} onclick="patientDBGoPage(${patientDBPage-1})">→ السابق</button>`
+      +`<span class="db-pager-info">${from}–${to} من ${filtered.length} · صفحة ${patientDBPage+1} / ${totalPages}</span>`
+      +`<button class="btn btn-sm btn-outline" ${patientDBPage>=totalPages-1?'disabled':''} onclick="patientDBGoPage(${patientDBPage+1})">التالي ←</button>`;
+  }else pager.innerHTML=`<span class="db-pager-info">${filtered.length} مريض</span>`;
 }
 
 // ═══════════════════════════════════════════════════════════════
