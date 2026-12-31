@@ -2961,6 +2961,34 @@ function clearPatientEntry(){
 // ═══════════════════════════════════════════════════════════════
 // ══ TRANSFER TO DAILY ═════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════
+function validateStockAvailability(itemsObj, adjustments={}){
+  const errors=[];
+  Object.entries(itemsObj||{}).forEach(([name,qty])=>{
+    const item=S.items.find(x=>x.name===name);
+    if(!item){errors.push(`الصنف "${name}" غير موجود في قائمة الأصناف`);return;}
+    const available=(Number(item.stock)||0)+(Number(adjustments[name])||0);
+    if(!Number.isFinite(Number(qty))||Number(qty)<=0)errors.push(`كمية غير صحيحة للصنف "${name}"`);
+    else if(Number(qty)>available)errors.push(`رصيد "${name}" غير كافٍ: المتاح ${available} والمطلوب ${qty}`);
+  });
+  if(errors.length){toast(errors.join(' — '),'error',9000);return false;}
+  return true;
+}
+function applyArchiveConsumptionDelta(day, oldItems={}, newItems={}){
+  const names=new Set([...Object.keys(oldItems||{}),...Object.keys(newItems||{})]);
+  names.forEach(name=>{
+    const delta=(Number(newItems[name])||0)-(Number(oldItems[name])||0);
+    if(!delta)return;
+    const item=S.items.find(x=>x.name===name);
+    if(item){
+      const next=(Number(item.stock)||0)-delta;
+      if(next<0)throw new Error(`رصيد "${name}" غير كافٍ لتعديل الأرشيف`);
+      item.stock=next;
+    }
+  });
+  updateInventoryOut(day, Object.fromEntries([...names].map(n=>[n,(Number(newItems[n])||0)-(Number(oldItems[n])||0)]).filter(([,q])=>q>0)));
+  updateInventoryOutRevert(day, Object.fromEntries([...names].map(n=>[n,(Number(oldItems[n])||0)-(Number(newItems[n])||0)]).filter(([,q])=>q>0)));
+}
+
 function transferToDaily(){
   const name=document.getElementById('patientName').value.trim();
   const id=document.getElementById('patientId').value.trim();
@@ -2999,12 +3027,13 @@ function transferToDaily(){
   }
   clearPatientFieldErrors();
 
+  const obj={};S.currentItems.forEach(i=>{obj[i.itemName]=(obj[i.itemName]||0)+i.qty;});
+  if(!validateStockAvailability(obj))return;
   if(id){const ex=S.patients.findIndex(p=>p.id===id);if(ex>=0)S.patients[ex].name=name;else S.patients.push({name,id});}
   else{const ex=S.patients.findIndex(p=>p.name===name);if(ex<0)S.patients.push({name,id:''});}
   // القرار المستخدم في الصرف بيتسجل في بيانات المريض (من غير ما يلغي قراراته القديمة)
   if(decNo){const prec=S.patients.find(p=>id?p.id===id:p.name===name);if(prec)registerPatientDecision(prec,decNo,decDate,true);}
   if(!S.daily[date])S.daily[date]=[];
-  const obj={};S.currentItems.forEach(i=>{obj[i.itemName]=(obj[i.itemName]||0)+i.qty;});
   const batchAllocations={};
   const unmatchedItems=[];
   // Deduct from stock
@@ -3643,7 +3672,7 @@ function syncItemReceiptEffects(itemName){
   const latestMk=Object.keys(S.inventory).sort().pop();
   if(latestMk && S.inventory[latestMk] && item){
     const latestRow=S.inventory[latestMk].items.find(x=>x.name===itemName);
-    if(latestRow)item.stock=Math.max(0,latestRow.balance);
+    if(latestRow)item.stock=Number(latestRow.balance)||0;
   }
 }
 
@@ -3760,7 +3789,7 @@ function computeFreshInventoryRow(monthKey, itemName){
   });
   const it=S.items.find(i=>i.name===itemName);
   const stock=it?(it.stock||0):0;
-  const opening=Math.max(0,stock-inQty+outQty);
+  const opening=stock-inQty+outQty; // ممكن يبقى سالب = تسوية (تصفير يدوي) — عشان balance = opening+in-out يطابق رصيد الصنف دايماً
   return{name:itemName,opening,in:inQty,out:outQty,balance:stock};
 }
 
@@ -3883,7 +3912,7 @@ function renderInventory(){
     const bal=r.balance;
     const balClass=bal<=0?'bal-cell stock-alert-zero':bal<=LOW_STOCK_THRESHOLD?'bal-cell stock-alert-low':'bal-cell';
     const balContent=bal<=0?`<span class="stock-badge-zero">🔴 ${bal}</span>`:bal<=LOW_STOCK_THRESHOLD?`<span class="stock-badge-low">🟡 ${bal}</span>`:bal;
-    return '<tr class="inv-row" onclick="if(event.target.tagName!==\'BUTTON\')toggleRowHighlight(this)"><td>'+(i+1)+'</td><td class="name-cell">'+r.name+'</td><td class="qty-cell">'+r.opening+'</td><td class="qty-cell">'+r.in+'</td>'+dayCells+'<td class="out-cell">'+r.out+'</td><td class="'+balClass+'">'+balContent+'</td><td style="text-align:center;"><button class="btn btn-sm btn-danger" onclick="deleteInvItem(\''+mk+'\',\''+safeN+'\')">✕</button></td></tr>';
+    return '<tr class="inv-row" onclick="if(event.target.tagName!==\'BUTTON\')toggleRowHighlight(this)"><td>'+(i+1)+'</td><td class="name-cell">'+r.name+'</td><td class="qty-cell">'+(r.opening<0?'<span style="color:var(--crimson);font-weight:800;" title="تسوية بالسالب (تصفير/تعديل يدوي للرصيد)">'+r.opening+'</span>':r.opening)+'</td><td class="qty-cell">'+r.in+'</td>'+dayCells+'<td class="out-cell">'+r.out+'</td><td class="'+balClass+'">'+balContent+'</td><td style="text-align:center;"><button class="btn btn-sm btn-danger" onclick="deleteInvItem(\''+mk+'\',\''+safeN+'\')">✕</button></td></tr>';
   }).join('');
 
   const totalDayCells=datesInMonth.map(d=>{
@@ -4141,10 +4170,10 @@ function carryOverInventory(){
   // أنشئ الشهر الجديد بأرصدة أول المدة من الرصيد الحالي
   const newItems=lastInv.items.map(r=>({
     name:r.name,
-    opening:Math.max(0,r.balance),
+    opening:Number(r.balance)||0,
     in:0,
     out:0,
-    balance:Math.max(0,r.balance)
+    balance:Number(r.balance)||0
   }));
 
   // أضف أي أصناف موجودة في S.items لكن ملهاش سجل
@@ -4632,13 +4661,18 @@ function savePatientEdit(){
   if(decDateE)decExtra.decisionDate=decDateE;
 
   if(editCtx.mode==='archive'){
+    const archivedOld=S.archive[editCtx.day][editCtx.idx];
+    if(!validateStockAvailability(obj,archivedOld.items||{}))return;
+    applyArchiveConsumptionDelta(editCtx.day,archivedOld.items||{},obj);
     S.archive[editCtx.day][editCtx.idx]={patientName:name,patientId:document.getElementById('editPatientId').value.trim(),items:obj,...decExtra};
     save();viewArchDay(editCtx.day);closeModal('editPatientModal');
     document.querySelector('#editPatientModal .modal-title').textContent='✏️ تعديل بيانات المريض في اليومية';
     toast('تم حفظ التعديلات في الأرشيف ✓','success');return;
   }
   if(editCtx.mode==='archive-add'){
+    if(!validateStockAvailability(obj))return;
     if(!S.archive[editCtx.day])S.archive[editCtx.day]=[];
+    applyArchiveConsumptionDelta(editCtx.day,{},obj);
     S.archive[editCtx.day].push({patientName:name,patientId:document.getElementById('editPatientId').value.trim(),items:obj,...decExtra});
     save();viewArchDay(editCtx.day);closeModal('editPatientModal');
     document.querySelector('#editPatientModal .modal-title').textContent='✏️ تعديل بيانات المريض في اليومية';
@@ -4647,6 +4681,7 @@ function savePatientEdit(){
 
   // Update inventory: revert old, apply new
   const oldRow=S.daily[editCtx.day][editCtx.idx];
+  if(!validateStockAvailability(obj,oldRow.items||{}))return;
   updateInventoryOut(editCtx.day, oldRow.items, true); // revert
   updateInventoryOut(editCtx.day, obj);
 
@@ -4681,6 +4716,8 @@ function deletePatientRow(){
   if(!confirm('حذف هذا المريض من اليومية نهائياً؟'))return;
   if(editCtx.mode==='archive'||editCtx.mode==='archive-add'){
     if(editCtx.mode==='archive'&&editCtx.idx>=0){
+      const archivedRow=S.archive[editCtx.day][editCtx.idx];
+      applyArchiveConsumptionDelta(editCtx.day,archivedRow.items||{},{});
       S.archive[editCtx.day].splice(editCtx.idx,1);
       if(!S.archive[editCtx.day].length)delete S.archive[editCtx.day];
     }
@@ -4798,8 +4835,8 @@ function viewArchDay(day){
   document.getElementById('page-archive-view').classList.add('active');
   document.getElementById('nav-archive').classList.add('active');
 }
-function deleteArchiveDay(){if(!confirm(`حذف يومية ${fmtDate(archViewDay)} من الأرشيف؟`))return;delete S.archive[archViewDay];save();renderArchive();closeModal('archiveViewModal');toast('تم الحذف من الأرشيف','success');}
-function deleteArchiveDayPage(){if(!confirm(`حذف يومية ${fmtDate(archViewDay)} من الأرشيف؟`))return;delete S.archive[archViewDay];save();renderArchive();showPage('archive');toast('تم الحذف من الأرشيف','success');}
+function deleteArchiveDay(){if(!confirm(`حذف يومية ${fmtDate(archViewDay)} من الأرشيف؟`))return;delete S.archive[archViewDay];delete S.archiveInventory[archViewDay];save();renderArchive();closeModal('archiveViewModal');toast('تم الحذف من الأرشيف','success');}
+function deleteArchiveDayPage(){if(!confirm(`حذف يومية ${fmtDate(archViewDay)} من الأرشيف؟`))return;delete S.archive[archViewDay];delete S.archiveInventory[archViewDay];save();renderArchive();showPage('archive');toast('تم الحذف من الأرشيف','success');}
 function exportArchiveToExcel(){exportDayXL(archViewDay,S.archive[archViewDay]);}
 
 // ═══════════════════════════════════════════════════════════════
@@ -6601,7 +6638,8 @@ function saveItemEdit(){
       // لو المستخدم عدّل stock يدوياً، نعدّل opening = newStock - in + out
       const computedStock=invRow.opening+invRow.in-invRow.out;
       if(newStock!==computedStock){
-        invRow.opening=Math.max(0,newStock-invRow.in+invRow.out);
+        // من غير Math.max(0): لو الرصيد المطلوب أقل من (وارد − منصرف) الشهر ده، رصيد أول المدة بيبقى بالسالب (تسوية) عشان الجرد يطابق الصنف
+        invRow.opening=newStock-invRow.in+invRow.out;
         invRow.balance=invRow.opening+invRow.in-invRow.out;
       }
     }
@@ -6675,7 +6713,7 @@ function recalculateAll(){
   S.items.forEach(it=>{
     const row=inv?inv.items.find(r=>r.name===it.name):null;
     if(row){
-      it.stock=Math.max(0,row.balance);
+      it.stock=Number(row.balance)||0;
     }else{
       // الصنف ده مش موجود في آخر شهر جرد (مثلاً اتضاف بعد إقفال الجرد) —
       // بنحسب رصيده من إجمالي الوارد ناقص إجمالي المصروف من كل السجلات بدل ما نسيبه زي ما هو غلط
@@ -6687,7 +6725,7 @@ function recalculateAll(){
           totalOut+=(pat.items&&pat.items[it.name])||0;
         });
       });
-      it.stock=Math.max(0,totalIn-totalOut);
+      it.stock=totalIn-totalOut;
     }
   });
 

@@ -1,6 +1,6 @@
 // Service worker لنظام صرف الأدوية
 // ملاحظة: هذا الملف إضافي فقط ولا يغيّر أي منطق داخل التطبيق نفسه.
-const CACHE_NAME = 'pharma-cache-v14';
+const CACHE_NAME = 'pharma-cache-v15';
 const APP_SHELL = [
   './',
   './index.html',
