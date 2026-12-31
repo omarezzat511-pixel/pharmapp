@@ -1298,6 +1298,7 @@ body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
         <button class="btn btn-purple" onclick="archiveCurrentDay()"><svg class="ic sm"><use href="#i-archive"/></svg> أرشفة</button>
         <button class="btn btn-sm btn-outline" onclick="printAllDaily()"><svg class="ic sm"><use href="#i-printer"/></svg></button>
         <button class="btn btn-sm btn-outline" onclick="printAllPatientReceiptsA4()"><svg class="ic sm"><use href="#i-clip"/></svg> طباعة كل الفواتير</button>
+        <button class="btn btn-sm btn-primary" onclick="openDailyInvoices()"><svg class="ic sm"><use href="#i-clip"/></svg> عرض الفواتير</button>
         <button class="btn btn-sm" id="transferSelectedBtn" onclick="openTransferModal()" disabled style="background:var(--light);color:var(--text3);border:none;padding:8px 14px;cursor:not-allowed;">↪ ترحيل المحدد ليومية أخرى</button>
         <button class="btn btn-sm btn-danger" onclick="openDeleteDayModal()" style="background:var(--crimson);color:white;border:none;padding:8px 14px;"><svg class="ic sm"><use href="#i-trash"/></svg> حذف اليومية</button>
       </div>
@@ -1323,6 +1324,14 @@ body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
       <div class="no-data" id="noDailyMsg" style="display:none"><div class="no-data-icon">📋</div><div>لا توجد بيانات لهذا اليوم</div></div>
     </div>
     <div id="dailyPagination"></div>
+  </div>
+
+  <div class="modal-overlay" id="dailyInvoicesModal">
+    <div class="modal wide" style="max-width:1100px;width:96%;max-height:92vh;overflow:auto;">
+      <div class="modal-header"><div class="modal-title">🧾 فواتير اليومية</div><button class="modal-close" onclick="closeModal('dailyInvoicesModal')">✕</button></div>
+      <div class="modal-body"><div id="dailyInvoicesContent"></div></div>
+      <div class="modal-footer"><button class="btn btn-sm" style="background:var(--light);color:var(--text2)" onclick="closeModal('dailyInvoicesModal')">إغلاق</button></div>
+    </div>
   </div>
 
   <div class="page" id="page-items">
@@ -1605,6 +1614,7 @@ body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
     <div class="modal-header"><div class="modal-title">➕ إضافة صنف جديد</div><button class="modal-close" onclick="closeModal('addItemModal')">✕</button></div>
     <div class="modal-body">
       <div class="form-group" style="margin-bottom:13px;"><label class="form-label">اسم الصنف</label><input class="form-input" id="newItemName" placeholder="مثال: باراسيتامول 500 مج"></div>
+      <div class="form-group" style="margin-bottom:13px;"><label class="form-label">كود الصنف</label><input class="form-input" id="newItemCode" placeholder="أدخل كود الصنف (اختياري)" autocomplete="off"></div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">الوحدة</label><input class="form-input" id="newItemUnit" placeholder="قرص / كبسولة / مل" value="قرص"></div>
         <div class="form-group"><label class="form-label">الكمية الافتتاحية</label><input class="form-input qty" id="newItemStock" type="number" min="0" value="0" placeholder="0"></div>
@@ -1627,6 +1637,7 @@ body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
     <div class="modal-body">
       <input type="hidden" id="editItemId">
       <div class="form-group" style="margin-bottom:13px;"><label class="form-label">اسم الصنف</label><input class="form-input" id="editItemName"></div>
+      <div class="form-group" style="margin-bottom:13px;"><label class="form-label">كود الصنف</label><input class="form-input" id="editItemCode" placeholder="كود الصنف (اختياري)" autocomplete="off"></div>
       <div class="form-row">
         <div class="form-group"><label class="form-label">الوحدة</label><input class="form-input" id="editItemUnit"></div>
         <div class="form-group"><label class="form-label">الكمية الحالية</label><input class="form-input qty" id="editItemStock" type="number" min="0"></div>
@@ -1891,6 +1902,7 @@ body.dark-mode .upa-btn.on{background:#091A11;color:var(--sage2);}
     <div class="modal-body" style="padding:18px;">
       <div id="itemCardHeader" style="margin-bottom:14px;padding:12px;background:var(--off);border-radius:8px;">
         <div id="itemCardName" style="font-size:16px;font-weight:900;color:var(--navy);"></div>
+        <div id="itemCardCode" style="font-size:12.5px;color:var(--purple);font-weight:800;margin-top:3px;"></div>
         <div id="itemCardUnit" style="font-size:12.5px;color:var(--text3);margin-top:2px;"></div>
       </div>
       <div style="font-size:12.5px;font-weight:700;color:var(--text2);margin-bottom:8px;">التشغيلات (الباتشات) المسجّلة:</div>
@@ -3050,7 +3062,8 @@ function transferToDaily(){
       unmatchedItems.push(itemName); // الصنف ده مش موجود في قائمة الأصناف — الصرف اتسجل بس رصيده مش هيتنقص!
     }
   });
-  const newDailyRow={patientName:name,patientId:id,items:obj,batchAllocations:batchAllocations};
+  const itemCodes={};Object.keys(obj).forEach(itemName=>{const found=S.items.find(i=>i.name===itemName);if(found&&found.code)itemCodes[itemName]=String(found.code);});
+  const newDailyRow={patientName:name,patientId:id,items:obj,batchAllocations:batchAllocations,itemCodes:itemCodes};
   if(decNo)newDailyRow.decisionNo=decNo;
   if(decDate)newDailyRow.decisionDate=decDate;
   S.daily[date].push(newDailyRow);
@@ -5339,6 +5352,7 @@ function openItemCardModal(id){
   _itemCardId=id;
   _itemCardEditingIdx=null;
   document.getElementById('itemCardName').textContent=it.name;
+  document.getElementById('itemCardCode').textContent=it.code?'كود الصنف: '+it.code:'';
   document.getElementById('itemCardUnit').textContent='الوحدة: '+it.unit+(it.note?' · '+it.note:'');
   renderItemCardBatches();
   document.getElementById('itemCardModal').classList.add('open');
@@ -5483,7 +5497,7 @@ function addItemBatchDirect(){
 
 function renderItemsGrid(query=''){
   const grid=document.getElementById('itemsGrid');
-  const f=query?S.items.filter(i=>i.name.includes(query)||i.unit.includes(query)):S.items;
+  const f=query?S.items.filter(i=>i.name.includes(query)||i.unit.includes(query)||String(i.code||'').includes(query)):S.items;
   grid.innerHTML=f.map(it=>{
     const stk=it.stock||0;
     const cardClass='item-card'+(stk<=0?' stock-zero':stk<=LOW_STOCK_THRESHOLD?' stock-low':'');
@@ -5504,6 +5518,7 @@ function renderItemsGrid(query=''){
       <div class="item-num">${it.id}</div>
       <div class="item-info">
         <div class="item-name" style="font-size:${nameFz};">${hl(it.name,query)}</div>
+        ${it.code?`<div class="item-unit" style="font-weight:800;color:var(--purple);">كود: ${escHtml(it.code)}</div>`:''}
         <div class="item-unit">${it.unit}${it.note?' · '+it.note:''}</div>
         <div class="item-stock">${stkHtml}</div>
         ${priceHtml}
@@ -6495,6 +6510,7 @@ function buildItemCardHtml(it){
   html+='<div class="ipc-head-right">';
   html+='<div class="ipc-name">'+it.name+'</div>';
   html+='<div class="ipc-unit">الوحدة: '+it.unit+' &middot; '+batchCount+' تشغيلة</div>';
+  if(it.code)html+='<div class="ipc-unit" style="font-weight:900;color:#51408A;">كود الصنف: '+escHtml(it.code)+'</div>';
   html+='</div>';
   html+='<div class="ipc-badge-total">الإجمالي: '+totalQty+' '+it.unit+'</div>';
   html+='</div>';
@@ -6617,6 +6633,7 @@ function printItemsInStock(){
 
 function openAddItemModal(){
   document.getElementById('newItemName').value='';
+  document.getElementById('newItemCode').value='';
   document.getElementById('newItemUnit').value='قرص';
   document.getElementById('newItemStock').value='0';
   document.getElementById('newItemNote').value='';
@@ -6627,13 +6644,15 @@ function openAddItemModal(){
 
 function confirmAddItem(){
   const name=document.getElementById('newItemName').value.trim();
+  const code=document.getElementById('newItemCode').value.trim();
   const unit=document.getElementById('newItemUnit').value.trim()||'قرص';
   const stock=parseFloat(document.getElementById('newItemStock').value)||0;
   const note=document.getElementById('newItemNote').value.trim();
   const price=parseFloat(document.getElementById('newItemPrice').value)||0;
   if(!name){toast('أدخل اسم الصنف','error');return;}
   if(S.items.find(i=>i.name===name)){toast('الصنف موجود مسبقاً','error');return;}
-  const newItem={id:Date.now()+'_'+Math.random().toString(36).slice(2,8),name,unit,stock,note,price};
+  if(code&&S.items.some(i=>String(i.code||'').trim()===code)){toast('كود الصنف مستخدم بالفعل','error');return;}
+  const newItem={id:Date.now()+'_'+Math.random().toString(36).slice(2,8),name,code,unit,stock,note,price};
   S.items.push(newItem);
   // Add to current inventory month
   const cm=getMonthKey(S.date);
@@ -6650,6 +6669,7 @@ function openEditItemModal(id){
   editingItemId=id;
   document.getElementById('editItemId').value=id;
   document.getElementById('editItemName').value=it.name;
+  document.getElementById('editItemCode').value=it.code||'';
   document.getElementById('editItemUnit').value=it.unit;
   document.getElementById('editItemStock').value=it.stock||0;
   document.getElementById('editItemNote').value=it.note||'';
@@ -6662,11 +6682,13 @@ function saveItemEdit(){
   if(!it)return;
   const oldName=it.name;
   const name=document.getElementById('editItemName').value.trim();
+  const code=document.getElementById('editItemCode').value.trim();
   const unit=document.getElementById('editItemUnit').value.trim();
   const newStock=parseFloat(document.getElementById('editItemStock').value)||0;
   const note=document.getElementById('editItemNote').value.trim();
   const price=parseFloat(document.getElementById('editItemPrice').value)||0;
   if(!name){toast('أدخل اسم الصنف','error');return;}
+  if(code&&S.items.some(i=>i!==it&&String(i.code||'').trim()===code)){toast('كود الصنف مستخدم بالفعل','error');return;}
 
   // ── حساب المخزون الفعلي من الوارد واليوميات بدلاً من القيمة اليدوية ──
   // لو الاسم اتغيّر، حدّث كل الجرد واليوميات والوارد
@@ -6680,6 +6702,8 @@ function saveItemEdit(){
         if(row.items[oldName]!==undefined){
           row.items[name]=(row.items[name]||0)+row.items[oldName];
           delete row.items[oldName];
+          if(row.itemCodes&&row.itemCodes[oldName]&&!row.itemCodes[name])row.itemCodes[name]=row.itemCodes[oldName];
+          if(row.itemCodes)delete row.itemCodes[oldName];
         }
       });
     });
@@ -6688,12 +6712,14 @@ function saveItemEdit(){
         if(row.items[oldName]!==undefined){
           row.items[name]=(row.items[name]||0)+row.items[oldName];
           delete row.items[oldName];
+          if(row.itemCodes&&row.itemCodes[oldName]&&!row.itemCodes[name])row.itemCodes[name]=row.itemCodes[oldName];
+          if(row.itemCodes)delete row.itemCodes[oldName];
         }
       });
     });
   }
 
-  it.name=name;it.unit=unit;it.note=note;it.price=price;
+  it.name=name;it.code=code;it.unit=unit;it.note=note;it.price=price;
 
   // ── تحديث opening في الجرد الحالي فقط إذا تغيّرت الكمية يدوياً ──
   // نحسب ما يجب أن يكون عليه المخزون = opening + كل الوارد - كل المنصرف
@@ -8641,9 +8667,10 @@ function buildPatientReceiptHtml(row,dateLabel,fieldLabel){
     const qty=row.items[n]||0;
     const itemObj=S.items.find(it=>it.name===n);
     const price=itemObj?(itemObj.price||0):0;
+    const itemCode=(row.itemCodes&&row.itemCodes[n])||(itemObj&&itemObj.code)||'—';
     const lineTotal=price*qty;
     grandTotal+=lineTotal;
-    return '<tr><td>'+(i+1)+'</td><td class="a4-name-cell">'+n+'</td><td>'+qty+'</td><td>'+fmtNum(price)+'</td><td>'+fmtNum(lineTotal)+'</td></tr>';
+    return '<tr><td>'+(i+1)+'</td><td class="a4-name-cell">'+escHtml(n)+'</td><td>'+escHtml(itemCode)+'</td><td>'+qty+'</td><td>'+fmtNum(price)+'</td><td>'+fmtNum(lineTotal)+'</td></tr>';
   }).join('');
 
   let html='<div class="a4-page a4-page-bw" style="max-width:148mm;min-height:0;margin:0 auto;">';
@@ -8659,10 +8686,10 @@ function buildPatientReceiptHtml(row,dateLabel,fieldLabel){
   html+='</table>';
 
   html+='<table class="a4-table a4-table-bw"><thead><tr>';
-  html+='<th style="width:24px;">#</th><th class="a4-name-col">الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th>';
-  html+='</tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="5" style="text-align:center;color:#777;">لا توجد أصناف مسجلة</td></tr>');
+  html+='<th style="width:24px;">#</th><th class="a4-name-col">الصنف</th><th>كود الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th>';
+  html+='</tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="6" style="text-align:center;color:#777;">لا توجد أصناف مسجلة</td></tr>');
   if(itemNames.length){
-    html+='<tr class="a4-total-row"><td colspan="4">الإجمالي الكلي</td><td>'+fmtNum(grandTotal)+'</td></tr>';
+    html+='<tr class="a4-total-row"><td colspan="5">الإجمالي الكلي</td><td>'+fmtNum(grandTotal)+'</td></tr>';
   }
   html+='</tbody></table>';
 
@@ -8736,6 +8763,20 @@ function buildPatientMultiMonthReceiptHtml(patientName,patientId,monthsData,opts
   html+='<div class="a4-footer"><span>تاريخ الطباعة: '+today+' '+now+'</span><span>احتفظ بهذا الإيصال</span></div>';
   html+='</div>';
   return html;
+}
+
+function openDailyInvoices(){
+  const day=S.activeDay||S.date;
+  const rows=S.daily[day]||[];
+  const host=document.getElementById('dailyInvoicesContent');
+  if(!rows.length){host.innerHTML='<div class="no-data">لا توجد فواتير في اليومية المحددة.</div>';}
+  else{
+    host.innerHTML='<div style="margin-bottom:12px;font-weight:800;color:var(--teal);">فواتير يوم '+escHtml(fmtDate(day))+' — عدد الفواتير: '+rows.length+'</div>'+rows.map((row,idx)=>{
+      const receipt=buildPatientReceiptHtml(row,fmtDate(day));
+      return '<section style="border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:14px;background:var(--white);"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><strong>'+escHtml(row.patientName||'بدون اسم')+'</strong><button class="btn btn-sm btn-outline" onclick="printPatientReceiptA4(&quot;'+day+'&quot;,'+idx+')">🖨 طباعة الفاتورة</button></div><div class="daily-invoice-preview">'+receipt+'</div></section>';
+    }).join('');
+  }
+  document.getElementById('dailyInvoicesModal').classList.add('open');
 }
 
 function printPatientReceiptA4(day,idx,fromArchive){
