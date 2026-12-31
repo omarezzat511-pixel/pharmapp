@@ -2581,6 +2581,8 @@ function startCloudSync(){ /* المزامنة ملغاة — البرنامج �
 function save(){
   let ok=true,failReason='';
   try{
+    // توحيد أرصدة الأصناف مع دفتر الجرد قبل أي حفظ لمنع اختلاف شاشة الأصناف عن الجرد.
+    reconcileInventoryState();
     localStorage.setItem('pharm_v4',JSON.stringify(buildSyncPayload()));
   }catch(e){
     ok=false;
@@ -2618,6 +2620,8 @@ window.onload=()=>{
     initInventoryMonth(cm);
   }
   if(!S.activeInvMonth)S.activeInvMonth=cm;
+  reconcileInventoryState();
+  save();
   renderItemsGrid();renderDaily();renderArchive();renderReceipts();renderInventory();updateStats();updateBackupStats();
   renderPatientsDB();renderStockAlertBanner();
 };
@@ -3771,6 +3775,65 @@ function exportReceiptsToExcel(){
 function getMonthKey(dateStr){
   const d=new Date(dateStr+'T00:00:00');
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+}
+
+// المراجعة المركزية للمخزون: دفتر الجرد هو المرجع الموحد للرصيد الحالي.
+// يتم إعادة حساب الوارد والمنصرف من سجلاتهما الفعلية، ثم مزامنة رصيد صفحة الأصناف
+// مع رصيد أحدث شهر جرد. لا يتم تغيير أرصدة أول المدة التاريخية تلقائياً.
+function reconcileInventoryState(){
+  if(!S || !S.inventory || !S.items)return false;
+  let changed=false;
+  const allDays={...(S.daily||{}),...(S.archive||{})}; // الأرشيف هو النسخة المعتمدة إذا وُجد نفس اليوم في المصدرين
+  const monthKeys=Object.keys(S.inventory).sort();
+  monthKeys.forEach(mk=>{
+    const inv=S.inventory[mk];
+    if(!inv||!Array.isArray(inv.items))return;
+    const monthIn={},monthOut={};
+    const hasReceiptRecords=(S.receipts||[]).some(r=>r && getMonthKey(r.date)===mk);
+    const monthDays=Object.keys(allDays).filter(d=>d.startsWith(mk));
+    const hasDailyRecords=monthDays.some(d=>(allDays[d]||[]).length>0);
+    (S.receipts||[]).forEach(r=>{
+      if(r && r.itemName && getMonthKey(r.date)===mk){
+        const q=Number(r.qty)||0;
+        monthIn[r.itemName]=(monthIn[r.itemName]||0)+q;
+      }
+    });
+    monthDays.forEach(d=>{
+      (allDays[d]||[]).forEach(pat=>{
+        Object.entries((pat&&pat.items)||{}).forEach(([name,qty])=>{
+          const q=Number(qty)||0;
+          monthOut[name]=(monthOut[name]||0)+q;
+        });
+      });
+    });
+    inv.items.forEach(row=>{
+      const opening=Number(row.opening)||0;
+      // لو الشهر مفيهوش تفاصيل معاملات محفوظة، احتفظ بإجماليات دفتر الجرد القديمة بدل تصفيرها.
+      const realIn=hasReceiptRecords?(monthIn[row.name]||0):(Number(row.in)||0);
+      const realOut=hasDailyRecords?(monthOut[row.name]||0):(Number(row.out)||0);
+      const balance=opening+realIn-realOut;
+      if(Number(row.in)!==realIn || Number(row.out)!==realOut || Number(row.balance)!==balance)changed=true;
+      row.in=realIn;row.out=realOut;row.balance=balance;
+    });
+  });
+  const latestMk=monthKeys.length?monthKeys[monthKeys.length-1]:'';
+  if(latestMk){
+    const latest=S.inventory[latestMk];
+    S.items.forEach(it=>{
+      let row=latest.items.find(r=>r.name===it.name);
+      if(!row){
+        const current=Number(it.stock)||0;
+        const inQty=(S.receipts||[]).filter(r=>r.itemName===it.name&&getMonthKey(r.date)===latestMk).reduce((a,r)=>a+(Number(r.qty)||0),0);
+        const outQty=Object.keys(allDays).filter(d=>d.startsWith(latestMk)).reduce((a,d)=>a= a+(allDays[d]||[]).reduce((b,p)=>b+(Number((p.items||{})[it.name])||0),0),0);
+        const opening=current-inQty+outQty;
+        row={name:it.name,opening,in:inQty,out:outQty,balance:current};
+        latest.items.push(row);changed=true;
+      }
+      const stock=Number(row.balance)||0;
+      if(Number(it.stock)!==stock){it.stock=stock;changed=true;}
+    });
+  }
+  return changed;
 }
 
 // يحسب القيم الصحيحة لصف صنف معين في شهر معين من غير أي افتراضات — بيتستخدم لما نحتاج ننشئ صف جديد
@@ -5369,7 +5432,9 @@ function saveItemBatchEdit(sortedIdx){
   const newBatch=document.getElementById('itemCardEditBatch').value.trim();
   const newExpiry=document.getElementById('itemCardEditExpiry').value;
   const newQty=parseFloat(document.getElementById('itemCardEditQty').value);
-  if(!newQty||newQty<=0){toast('أدخل كمية صحيحة','error');return;}
+  if(!Number.isFinite(newQty)||newQty<=0){toast('أدخل كمية صحيحة','error');return;}
+  const otherBatches=it.batches.reduce((sum,b,i)=>sum+(i===realIdx?0:(Number(b.qty)||0)),0);
+  if(otherBatches+newQty>(Number(it.stock)||0)+0.000001){toast(`إجمالي التشغيلات لا يمكن أن يتجاوز رصيد الصنف (${it.stock||0})`,'error');return;}
 
   it.batches[realIdx]={batch:newBatch,expiry:newExpiry||'',qty:newQty};
 
@@ -5386,9 +5451,13 @@ function addItemBatchDirect(){
   const qty=parseFloat(document.getElementById('itemCardNewQty').value);
   const expiry=document.getElementById('itemCardNewExpiry').value;
 
-  if(!qty||qty<=0){toast('أدخل كمية صحيحة','error');return;}
+  if(!Number.isFinite(qty)||qty<=0){toast('أدخل كمية صحيحة','error');return;}
 
   if(!it.batches)it.batches=[];
+  const currentBatchQty=it.batches.reduce((sum,b)=>sum+(Number(b.qty)||0),0);
+  const matchingBatch=batch?it.batches.find(b=>(b.batch||'').trim().toLowerCase()===batch.toLowerCase()):null;
+  const addedQty=qty;
+  if(currentBatchQty+addedQty>(Number(it.stock)||0)+0.000001){toast(`لا يمكن تسجيل تشغيلات بأكثر من رصيد الصنف (${it.stock||0})`,'error');return;}
   if(batch){
     const existing=it.batches.find(b=>b.batch.trim().toLowerCase()===batch.toLowerCase());
     if(existing){
