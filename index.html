@@ -2520,6 +2520,7 @@ let S = {
   archiveInventory:{},  // date -> inventory snapshot at archive time
   activeInvMonth:'',
   orderPlanningOverrides:{}, // itemName -> {m1,m2,m3,avg,order} تعديلات المستخدم اليدوية
+  stockAdjustments:[], // سجل تسويات المخزون اليدوية مع الحفاظ على الحركات الأصلية
   date:'',
   activeDay:'',
 };
@@ -2536,6 +2537,7 @@ try{
   if(s.activeInvMonth)S.activeInvMonth=s.activeInvMonth;
   if(s.archiveInventory)S.archiveInventory=s.archiveInventory;
   if(s.orderPlanningOverrides)S.orderPlanningOverrides=s.orderPlanningOverrides;
+  if(Array.isArray(s.stockAdjustments))S.stockAdjustments=s.stockAdjustments;
 }catch(e){}
 
 // ═══════════════════════════════════════════════════════════════
@@ -2560,7 +2562,7 @@ function buildSyncPayload(){
   return{
     items:S.items,nextId:S.nextId,patients:S.patients,daily:S.daily,archive:S.archive,
     receipts:S.receipts,inventory:S.inventory,activeInvMonth:S.activeInvMonth,
-    archiveInventory:S.archiveInventory,orderPlanningOverrides:S.orderPlanningOverrides,
+    archiveInventory:S.archiveInventory,orderPlanningOverrides:S.orderPlanningOverrides,stockAdjustments:S.stockAdjustments,
     _updatedAt:Date.now()
   };
 }
@@ -6677,6 +6679,33 @@ function openEditItemModal(id){
   document.getElementById('editItemModal').classList.add('open');
 }
 
+// تسوية تصفير المخزون: تحفظ الحركات القديمة وتضيف قيد تسوية مستقل، مع تصفير التشغيلات.
+function applyAutomaticZeroStockAdjustment(item){
+  const currentStock=Number(item.stock)||0;
+  if(currentStock<=0)return {ok:true,adjusted:false};
+  const monthKeys=Object.keys(S.inventory||{}).sort();
+  const mk=monthKeys.length?monthKeys[monthKeys.length-1]:getMonthKey(S.date);
+  initInventoryMonth(mk);
+  const inv=S.inventory[mk];
+  let row=inv.items.find(x=>x.name===item.name);
+  if(!row){row=computeFreshInventoryRow(mk,item.name);inv.items.push(row);}
+  const ledgerBalance=(Number(row.opening)||0)+(Number(row.in)||0)-(Number(row.out)||0);
+  if(Math.abs(ledgerBalance-currentStock)>0.000001){
+    toast('تعذر التصفير: رصيد الصنف لا يطابق رصيد دفتر الجرد. راجع الصنف أولاً حتى لا تتسجل تسوية خاطئة.','error');
+    return {ok:false,adjusted:false};
+  }
+  const qty=currentStock;
+  row.opening=(Number(row.opening)||0)-qty;
+  row.balance=row.opening+(Number(row.in)||0)-(Number(row.out)||0);
+  if(!Array.isArray(S.stockAdjustments))S.stockAdjustments=[];
+  S.stockAdjustments.push({id:'adj_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),itemId:item.id,itemName:item.name,date:S.date,month:mk,quantity:-qty,reason:'تصفير رصيد الصنف من صفحة الأصناف',createdAt:new Date().toISOString()});
+  // التشغيلات تمثل المتاح الحالي فقط؛ لا نحذف بيانات الوارد الأصلية أو إجمالياتها.
+  if(Array.isArray(item.batches))item.batches.forEach(b=>{b.qty=0;});
+  item.batches=(item.batches||[]).filter(b=>(Number(b.qty)||0)>0);
+  item.stock=0;
+  return {ok:true,adjusted:true,quantity:qty,month:mk};
+}
+
 function saveItemEdit(){
   const it=S.items.find(i=>String(i.id)===String(editingItemId));
   if(!it)return;
@@ -6689,6 +6718,13 @@ function saveItemEdit(){
   const price=parseFloat(document.getElementById('editItemPrice').value)||0;
   if(!name){toast('أدخل اسم الصنف','error');return;}
   if(code&&S.items.some(i=>i!==it&&String(i.code||'').trim()===code)){toast('كود الصنف مستخدم بالفعل','error');return;}
+
+  // عند إدخال صفر: سجّل تسوية مخزون بدل تغيير الرقم وحده، قبل أي إعادة تسمية حتى لا يحدث تعديل جزئي عند فشل التحقق.
+  let zeroAdjustment=null;
+  if(newStock===0 && (Number(it.stock)||0)>0){
+    zeroAdjustment=applyAutomaticZeroStockAdjustment(it);
+    if(!zeroAdjustment.ok)return;
+  }
 
   // ── حساب المخزون الفعلي من الوارد واليوميات بدلاً من القيمة اليدوية ──
   // لو الاسم اتغيّر، حدّث كل الجرد واليوميات والوارد
@@ -6726,7 +6762,7 @@ function saveItemEdit(){
   // لو المستخدم غيّر الرقم يدوياً، نعدّل opening بحيث تكون النتيجة النهائية صحيحة
   const cm=getMonthKey(S.date);
   const inv=S.inventory[cm];
-  if(inv){
+  if(inv && !zeroAdjustment?.adjusted){
     const invRow=inv.items.find(x=>x.name===name);
     if(invRow){
       // المخزون الحالي = opening + in - out
@@ -6739,7 +6775,7 @@ function saveItemEdit(){
       }
     }
   }
-  it.stock=newStock;
+  if(!zeroAdjustment?.adjusted)it.stock=newStock;
 
   save();
   if(name!==oldName){
@@ -6748,8 +6784,9 @@ function saveItemEdit(){
     pushDocToCloud('receipts',['receipts']);
   }
   renderItemsGrid();renderInventory();closeModal('editItemModal');
-  toast('تم حفظ التعديلات ✓','success');
+  toast(zeroAdjustment?.adjusted?`تم تصفير المخزون بتسوية تلقائية (-${zeroAdjustment.quantity}) مع الحفاظ على الحركات القديمة ✓`:'تم حفظ التعديلات ✓','success');
 }
+
 
 function deleteItemConfirm(){
   if(!editingItemId)return;
