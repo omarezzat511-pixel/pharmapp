@@ -6171,21 +6171,21 @@ function toast(msg,type='info',ms){
 // ══ PRINT SINGLE PATIENT RECEIPT — إيصال صرف فردي ═══════════════
 // ═══════════════════════════════════════════════════════════════
 function buildPatientReceiptHtml(row,dateLabel,fieldLabel){
-  fieldLabel=fieldLabel||'التاريخ:';
+  fieldLabel=fieldLabel||'تاريخ الصرف:';
   const itemNames=Object.keys(row.items||{}).filter(n=>(row.items[n]||0)>0);
   const today=new Date().toLocaleDateString('ar-EG');
   const now=new Date().toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'});
   const fmtNum=function(v){return (v||0).toLocaleString('ar-EG',{minimumFractionDigits:2,maximumFractionDigits:2});};
 
   let grandTotal=0;
-  const rowsHtml=itemNames.map(function(n,i){
-    const qty=row.items[n]||0;
+  const rowsHtml=itemNames.map(function(n){
+    const qty=Number(row.items[n]||0);
     const itemObj=S.items.find(it=>it.name===n);
-    const price=itemObj?(itemObj.price||0):0;
+    const price=itemObj?Number(itemObj.price||0):0;
     const itemCode=(row.itemCodes&&row.itemCodes[n])||(itemObj&&itemObj.code)||'—';
     const lineTotal=price*qty;
     grandTotal+=lineTotal;
-    return '<tr><td>'+(i+1)+'</td><td class="a4-name-cell">'+escHtml(n)+'</td><td>'+escHtml(itemCode)+'</td><td>'+qty+'</td><td>'+fmtNum(price)+'</td><td>'+fmtNum(lineTotal)+'</td></tr>';
+    return '<tr><td>'+escHtml(itemCode)+'</td><td class="a4-name-cell">'+escHtml(n)+'</td><td>'+fmtNum(qty)+'</td><td>'+fmtNum(lineTotal)+'</td></tr>';
   }).join('');
 
   let html='<div class="a4-page a4-page-bw" style="max-width:148mm;min-height:0;margin:0 auto;">';
@@ -6195,16 +6195,16 @@ function buildPatientReceiptHtml(row,dateLabel,fieldLabel){
   html+='</div>';
 
   html+='<table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:13px;">';
-  html+='<tr><td style="padding:4px 0;font-weight:700;width:90px;">اسم المريض:</td><td style="padding:4px 0;">'+row.patientName+'</td></tr>';
-  html+='<tr><td style="padding:4px 0;font-weight:700;">الرقم القومي:</td><td style="padding:4px 0;">'+(row.patientId||'\u2014')+'</td></tr>';
-  html+='<tr><td style="padding:4px 0;font-weight:700;">'+fieldLabel+'</td><td style="padding:4px 0;">'+dateLabel+'</td></tr>';
+  html+='<tr><td style="padding:4px 0;font-weight:700;width:90px;">اسم المريض:</td><td style="padding:4px 0;">'+escHtml(row.patientName||'—')+'</td></tr>';
+  html+='<tr><td style="padding:4px 0;font-weight:700;">الرقم القومي:</td><td style="padding:4px 0;">'+escHtml(row.patientId||'—')+'</td></tr>';
+  html+='<tr><td style="padding:4px 0;font-weight:700;">'+escHtml(fieldLabel)+'</td><td style="padding:4px 0;">'+escHtml(dateLabel||'—')+'</td></tr>';
   html+='</table>';
 
   html+='<table class="a4-table a4-table-bw"><thead><tr>';
-  html+='<th style="width:24px;">#</th><th class="a4-name-col">الصنف</th><th>كود الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th>';
-  html+='</tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="6" style="text-align:center;color:#777;">لا توجد أصناف مسجلة</td></tr>');
+  html+='<th>كود الصنف</th><th class="a4-name-col">اسم الصنف</th><th>الكمية</th><th>إجمالي سعر الصنف</th>';
+  html+='</tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="4" style="text-align:center;color:#777;">لا توجد أصناف مسجلة</td></tr>');
   if(itemNames.length){
-    html+='<tr class="a4-total-row"><td colspan="5">الإجمالي الكلي</td><td>'+fmtNum(grandTotal)+'</td></tr>';
+    html+='<tr class="a4-total-row"><td colspan="3">إجمالي الفاتورة</td><td>'+fmtNum(grandTotal)+'</td></tr>';
   }
   html+='</tbody></table>';
 
