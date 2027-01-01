@@ -8655,8 +8655,9 @@ function toast(msg,type='info',ms){
 // ═══════════════════════════════════════════════════════════════
 // ══ PRINT SINGLE PATIENT RECEIPT — إيصال صرف فردي ═══════════════
 // ═══════════════════════════════════════════════════════════════
-function buildPatientReceiptHtml(row,dateLabel,fieldLabel){
+function buildPatientReceiptHtml(row,dateLabel,fieldLabel,dailyInvoiceView){
   fieldLabel=fieldLabel||'تاريخ الصرف:';
+  const invoiceTextStyle=dailyInvoiceView?'font-size:14px;font-weight:700;':'font-size:13px;';
   const itemNames=Object.keys(row.items||{}).filter(n=>(row.items[n]||0)>0);
   const today=new Date().toLocaleDateString('ar-EG');
   const now=new Date().toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'});
@@ -8679,10 +8680,11 @@ function buildPatientReceiptHtml(row,dateLabel,fieldLabel){
   html+='<div style="font-size:14px;font-weight:700;margin-top:4px;">إيصال صرف دواء</div>';
   html+='</div>';
 
-  html+='<table style="width:100%;border-collapse:collapse;margin-bottom:14px;font-size:13px;">';
-  html+='<tr><td style="padding:4px 0;font-weight:700;width:90px;">اسم المريض:</td><td style="padding:4px 0;">'+escHtml(row.patientName||'—')+'</td></tr>';
-  html+='<tr><td style="padding:4px 0;font-weight:700;">الرقم القومي:</td><td style="padding:4px 0;">'+escHtml(row.patientId||'—')+'</td></tr>';
-  html+='<tr><td style="padding:4px 0;font-weight:700;">'+escHtml(fieldLabel)+'</td><td style="padding:4px 0;">'+escHtml(dateLabel||'—')+'</td></tr>';
+  html+='<table style="width:100%;border-collapse:collapse;margin-bottom:14px;'+invoiceTextStyle+'">';
+  html+='<tr><td style="padding:4px 0;font-weight:700;width:90px;">اسم المريض:</td><td style="padding:4px 0;font-weight:700;">'+escHtml(row.patientName||'—')+'</td></tr>';
+  html+='<tr><td style="padding:4px 0;font-weight:700;">الرقم القومي:</td><td style="padding:4px 0;font-weight:700;">'+escHtml(row.patientId||'—')+'</td></tr>';
+  html+='<tr><td style="padding:4px 0;font-weight:700;">رقم القرار:</td><td style="padding:4px 0;font-weight:700;">'+escHtml(row.decisionNo||'—')+'</td></tr>';
+  html+='<tr><td style="padding:4px 0;font-weight:700;">'+escHtml(fieldLabel)+'</td><td style="padding:4px 0;font-weight:700;">'+escHtml(dateLabel||'—')+'</td></tr>';
   html+='</table>';
 
   html+='<table class="a4-table a4-table-bw"><thead><tr>';
@@ -8772,18 +8774,18 @@ function openDailyInvoices(){
   if(!rows.length){host.innerHTML='<div class="no-data">لا توجد فواتير في اليومية المحددة.</div>';}
   else{
     host.innerHTML='<div style="margin-bottom:12px;font-weight:800;color:var(--teal);">فواتير يوم '+escHtml(fmtDate(day))+' — عدد الفواتير: '+rows.length+'</div>'+rows.map((row,idx)=>{
-      const receipt=buildPatientReceiptHtml(row,fmtDate(day));
-      return '<section style="border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:14px;background:var(--white);"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><strong>'+escHtml(row.patientName||'بدون اسم')+'</strong><button class="btn btn-sm btn-outline" onclick="printPatientReceiptA4(&quot;'+day+'&quot;,'+idx+')">🖨 طباعة الفاتورة</button></div><div class="daily-invoice-preview">'+receipt+'</div></section>';
+      const receipt=buildPatientReceiptHtml(row,fmtDate(day),null,true);
+      return '<section style="border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:14px;background:var(--white);"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><strong>'+escHtml(row.patientName||'بدون اسم')+'</strong><button class="btn btn-sm btn-outline" onclick="printPatientReceiptA4(&quot;'+day+'&quot;,'+idx+',false,true)">🖨 طباعة الفاتورة</button></div><div class="daily-invoice-preview">'+receipt+'</div></section>';
     }).join('');
   }
   document.getElementById('dailyInvoicesModal').classList.add('open');
 }
 
-function printPatientReceiptA4(day,idx,fromArchive){
+function printPatientReceiptA4(day,idx,fromArchive,dailyInvoiceView){
   const source=fromArchive?S.archive:S.daily;
   const row=(source[day]||[])[idx];
   if(!row){toast('تعذر إيجاد بيانات المريض','error');return;}
-  showA4PrintPreview(buildPatientReceiptHtml(row,fmtDate(day)));
+  showA4PrintPreview(buildPatientReceiptHtml(row,fmtDate(day),null,!!dailyInvoiceView));
 }
 
 // بتطبع فواتير كل مرضى اليومية دفعة واحدة، فاتورة كل مريض في صفحة منفصلة
